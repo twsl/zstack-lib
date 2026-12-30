@@ -10,10 +10,11 @@
 // #define MULTI (float) 0.4211939934
 // this coefficient calculated using
 // https://docs.google.com/spreadsheets/d/1qrFdMTo0ZrqtlGUoafeB3hplhU3GzDnVWuUK4M9OgNo/edit?usp=sharing
-#define MULTI (float)0.443
+#define MULTI_NUM 443
+#define MULTI_DEN 1000
 
-#define VOLTAGE_MIN 2.0
-#define VOLTAGE_MAX 3.3
+#define VOLTAGE_MIN_MV 2000
+#define VOLTAGE_MAX_MV 3300
 
 #ifndef ZCL_BATTERY_REPORT_INTERVAL
     #define ZCL_BATTERY_REPORT_INTERVAL ((uint32) 1800000) //30 minutes
@@ -48,13 +49,15 @@ uint8 getBatteryVoltageZCL(uint16 millivolts) {
 uint16 getBatteryVoltage(void) {
     HalAdcSetReference(HAL_ADC_REF_125V);
     zclBattery_RawAdc = adcReadSampled(HAL_ADC_CHANNEL_VDD, HAL_ADC_RESOLUTION_14, HAL_ADC_REF_125V, 10);
-    return (uint16)(zclBattery_RawAdc * MULTI);
+    return (uint16)(((uint32)zclBattery_RawAdc * MULTI_NUM) / MULTI_DEN);
 }
 
-uint8 getBatteryRemainingPercentageZCL(uint16 millivolts) { return (uint8)mapRange(VOLTAGE_MIN, VOLTAGE_MAX, 0.0, 200.0, millivolts); }
+uint8 getBatteryRemainingPercentageZCL(uint16 millivolts) {
+    return (uint8)mapRangeInt(VOLTAGE_MIN_MV, VOLTAGE_MAX_MV, 0, 200, millivolts);
+}
 
 uint8 getBatteryRemainingPercentageZCLCR2032(uint16 volt16) {
-    float battery_level;
+    uint16 battery_level;
     if (volt16 >= 3000) {
         battery_level = 100;
     } else if (volt16 > 2900) {

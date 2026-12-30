@@ -1,6 +1,34 @@
 #ifndef UTILS_H
 #define UTILS_H
-extern double mapRange(double a1, double a2, double b1, double b2, double s);
+
+/*
+ * Map value from [in_min, in_max] to [out_min, out_max] and clamp the result
+ * to the output range. Reversed input or output ranges are supported.
+ * If in_min == in_max, out_min is returned.
+ *
+ * mapRangeInt uses int32 arithmetic; use mapRangeDouble when the
+ * value * out_span intermediate could exceed int32 range.
+ */
+extern int32 mapRangeInt(int32 in_min, int32 in_max, int32 out_min, int32 out_max, int32 value);
+extern float mapRangeFloat(float in_min, float in_max, float out_min, float out_max, float value);
+extern double mapRangeDouble(double in_min, double in_max, double out_min, double out_max, double value);
+
+/* Backwards-compatible double version. */
+extern double mapRange(double in_min, double in_max, double out_min, double out_max, double value);
+
+/*
+ * Generic dispatch for C11 compilers: selects the float, double, or integer
+ * implementation from the common type of the arguments.
+ * Older compilers fall back to the double mapRange() function above.
+ */
+#if !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#define mapRange(in_min, in_max, out_min, out_max, value) \
+    _Generic(((in_min) + (in_max) + (out_min) + (out_max) + (value)), \
+        float: mapRangeFloat, \
+        double: mapRangeDouble, \
+        default: mapRangeInt \
+    )((in_min), (in_max), (out_min), (out_max), (value))
+#endif
 
 extern uint16 adcReadSampled(uint8 channel, uint8 resolution, uint8 reference, uint8 samplesCount);
 
