@@ -89,13 +89,14 @@ static void zclCommissioning_ProcessCommissioningStatus(bdbCommissioningModeMsg_
 
         default:
             HalLedSet(HAL_LED_1, HAL_LED_MODE_BLINK);
-            // // Parent not found, attempt to rejoin again after a exponential backoff delay
+            // Parent not found. Retry with the application-level exponential backoff
+            // for a limited number of attempts, then settle at the steady retry interval.
             LREP("rejoinsLeft %d rejoinDelay=%ld\r\n", rejoinsLeft, rejoinDelay);
             if (rejoinsLeft > 0) {
-                rejoinDelay *= APP_COMMISSIONING_END_DEVICE_REJOIN_BACKOFF;
+                rejoinDelay = (rejoinDelay * APP_COMMISSIONING_END_DEVICE_REJOIN_BACKOFF_NUM) / APP_COMMISSIONING_END_DEVICE_REJOIN_BACKOFF_DEN;
                 rejoinsLeft -= 1;
             } else {
-                rejoinDelay = APP_COMMISSIONING_END_DEVICE_REJOIN_MAX_DELAY;
+                rejoinDelay = APP_COMMISSIONING_END_DEVICE_REJOIN_STEADY_DELAY;
             }
             osal_start_timerEx(zclCommissioning_TaskId, APP_COMMISSIONING_END_DEVICE_REJOIN_EVT, rejoinDelay);
             break;
