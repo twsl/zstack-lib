@@ -9,7 +9,10 @@
 #define CO2_UART_PORT HAL_UART_PORT_1
 #endif
 
-#define MHZ18_RESPONSE_LENGTH 13
+#define MHZ19_RESPONSE_LENGTH 9
+
+#define MHZ19_FUNCTION_CO2 0x86
+#define MHZ19_FUNCTION_ABC 0x79
 
 static void MHZ19_SetABC(bool isEnabled);
 static void MHZ19_RequestMeasure(void);
@@ -17,34 +20,109 @@ static uint16 MHZ19_Read(void);
 
 zclAirSensor_t MHZ19_dev = {&MHZ19_RequestMeasure, &MHZ19_Read, &MHZ19_SetABC};
 
-uint8 MHZ19_RESPONSE_LENGTH = 9;
-uint8 MHZ19_COMMAND_GET_PPM[] = {0xFF, 0x01, 0x86, 0x00, 0x00, 0x00, 0x00, 0x00, 0x79};
-uint8 MHZ19_COMMAND_ABC_ENABLE[] = {0xFF, 0x01, 0x79, 0xA0, 0x00, 0x00, 0x00, 0x00, 0xE6};
-uint8 MHZ19_COMMAND_ABC_DISABLE[] = {0xFF, 0x01, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x86};
+static uint8 MHZ19_COMMAND_GET_PPM[] = {0xFF, 0x01, 0x86, 0x00, 0x00, 0x00, 0x00, 0x00, 0x79};
+static uint8 MHZ19_COMMAND_ABC_ENABLE[] = {0xFF, 0x01, 0x79, 0xA0, 0x00, 0x00, 0x00, 0x00, 0xE6};
+static uint8 MHZ19_COMMAND_ABC_DISABLE[] = {0xFF, 0x01, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x86};
 
-void MHZ19_SetABC(bool isEnabled) {
-    if (isEnabled) {
-        HalUARTWrite(CO2_UART_PORT, MHZ19_COMMAND_ABC_ENABLE, sizeof(MHZ19_COMMAND_ABC_ENABLE) / sizeof(MHZ19_COMMAND_ABC_ENABLE[0]));
-    } else {
-        HalUARTWrite(CO2_UART_PORT, MHZ19_COMMAND_ABC_DISABLE, sizeof(MHZ19_COMMAND_ABC_DISABLE) / sizeof(MHZ19_COMMAND_ABC_DISABLE[0]));
+static void MHZ19_FlushUart(void) {
+    uint8 discard[8];
+    uint16 available;
+
+    while ((available = Hal_UART_RxBufLen(CO2_UART_PORT)) > 0) {
+        if (available > (uint16)sizeof(discard)) {
+            available = (uint16)sizeof(discard);
+        }
+        if (HalUARTRead(CO2_UART_PORT, discard, available) == 0) {
+            break;
+        }
     }
 }
 
-void MHZ19_RequestMeasure(void) {
-    HalUARTWrite(CO2_UART_PORT, MHZ19_COMMAND_GET_PPM, sizeof(MHZ19_COMMAND_GET_PPM) / sizeof(MHZ19_COMMAND_GET_PPM[0]));
+static uint8 MHZ19_Checksum(const uint8 *frame) {
+    uint8 sum = 0;
+    uint8 i;
+
+    for (i = 1; i < MHZ19_RESPONSE_LENGTH - 1; i++) {
+        sum += frame[i];
+    }
+    return (uint8)(0xFF - sum + 1);
 }
 
-uint16 MHZ19_Read(void) {
-    uint8 response[MHZ18_RESPONSE_LENGTH];
-    HalUARTRead(CO2_UART_PORT, (uint8 *)&response, sizeof(response) / sizeof(response[0]));
-
-    if (response[0] != 0xFF || response[1] != 0x86) {
-        LREPMaster("MHZ18 Invalid response\r\n");
-        HalLedSet(HAL_LED_ALL, HAL_LED_MODE_FLASH);
+/*
+ * Parse a complete 9-byte MH-Z19 response frame.
+ * Returns CO2 ppm, AIR_QUALITY_ABC_RESPONSE for an ABC ACK, or
+ * AIR_QUALITY_INVALID_RESPONSE if the frame is incomplete/invalid.
+ */
+uint16 MHZ19_ParseResponse(const uint8 *response, uint8 length) {
+    if (response == NULL || length != MHZ19_RESPONSE_LENGTH) {
+        return AIR_QUALITY_INVALID_RESPONSE;
+    }
+    if (response[0] != 0xFF) {
+        return AIR_QUALITY_INVALID_RESPONSE;
+    }
+    if (response[MHZ19_RESPONSE_LENGTH - 1] != MHZ19_Checksum(response)) {
         return AIR_QUALITY_INVALID_RESPONSE;
     }
 
-    const uint16 ppm = (((uint16)response[2]) << 8) | response[3];
-    LREP("MHZ18 Received CO₂=%d ppm\r\n", ppm);
-    return ppm;
+    if (response[1] == MHZ19_FUNCTION_CO2) {
+        return (uint16)(((uint16)response[2] << 8) | response[3]);
+    }
+    if (response[1] == MHZ19_FUNCTION_ABC) {
+        return AIR_QUALITY_ABC_RESPONSE;
+    }
+    return AIR_QUALITY_INVALID_RESPONSE;
+}
+
+/*
+ * Coherent logging/reporting strategy shared with senseair.c:
+ * - incomplete frames while polling are silent;
+ * - a complete but invalid frame logs an error and flashes the LEDs;
+ * - an ABC command ACK is logged without flashing;
+ * - a valid measurement is logged with LREP.
+ */
+static void MHZ19_ReportResult(uint16 result) {
+    if (result == AIR_QUALITY_INVALID_RESPONSE) {
+        LREPMaster("MHZ19 Invalid response\r\n");
+        HalLedSet(HAL_LED_ALL, HAL_LED_MODE_FLASH);
+    } else if (result == AIR_QUALITY_ABC_RESPONSE) {
+        LREPMaster("MHZ19 ABC acknowledged\r\n");
+    } else {
+        LREP("MHZ19 Received CO2=%d ppm\r\n", result);
+    }
+}
+
+static void MHZ19_SetABC(bool isEnabled) {
+    MHZ19_FlushUart();
+    if (isEnabled) {
+        HalUARTWrite(CO2_UART_PORT, MHZ19_COMMAND_ABC_ENABLE,
+                     sizeof(MHZ19_COMMAND_ABC_ENABLE) / sizeof(MHZ19_COMMAND_ABC_ENABLE[0]));
+    } else {
+        HalUARTWrite(CO2_UART_PORT, MHZ19_COMMAND_ABC_DISABLE,
+                     sizeof(MHZ19_COMMAND_ABC_DISABLE) / sizeof(MHZ19_COMMAND_ABC_DISABLE[0]));
+    }
+}
+
+static void MHZ19_RequestMeasure(void) {
+    MHZ19_FlushUart();
+    HalUARTWrite(CO2_UART_PORT, MHZ19_COMMAND_GET_PPM,
+                 sizeof(MHZ19_COMMAND_GET_PPM) / sizeof(MHZ19_COMMAND_GET_PPM[0]));
+}
+
+static uint16 MHZ19_Read(void) {
+    uint8 response[MHZ19_RESPONSE_LENGTH];
+    uint16 received;
+    uint16 result;
+
+    if (Hal_UART_RxBufLen(CO2_UART_PORT) < MHZ19_RESPONSE_LENGTH) {
+        return AIR_QUALITY_INVALID_RESPONSE;
+    }
+
+    received = HalUARTRead(CO2_UART_PORT, response, (uint16)sizeof(response));
+    if (received != MHZ19_RESPONSE_LENGTH) {
+        return AIR_QUALITY_INVALID_RESPONSE;
+    }
+
+    result = MHZ19_ParseResponse(response, (uint8)received);
+    MHZ19_ReportResult(result);
+    return result;
 }
