@@ -34,8 +34,6 @@ extern uint16 adcReadSampled(uint8 channel, uint8 resolution, uint8 reference, u
 
 
 #undef P
-#undef INP
-#define INP INP
 #undef DIR
 #define DIR DIR
 #undef SEL
@@ -56,7 +54,9 @@ extern uint16 adcReadSampled(uint8 channel, uint8 resolution, uint8 reference, u
 #define CAT2(x, y) CAT1(x, y) // Forces evaluation of CAT1
 
 // OCM port I/O defintions
-// Builds I/O port name: PNAME(1,INP) ==> P1INP
+// Paste INP directly because comdef.h defines it as an empty annotation.
+#define IO_INP_REG_(port) P##port##INP
+#define IO_INP_REG(port) IO_INP_REG_(port)
 #define PNAME(y, z) CAT2(P, CAT2(y, z))
 // Builds I/O bit name: BNAME(1,2) ==> P1_2
 #define BNAME(port, pin) CAT2(CAT2(P, port), CAT2(_, pin))
@@ -90,9 +90,9 @@ extern uint16 adcReadSampled(uint8 channel, uint8 resolution, uint8 reference, u
 #define IO_IMODE_PORT_PIN(port, pin, mode)                                                                                                 \
     {                                                                                                                                      \
         if (mode == IO_TRI)                                                                                                                \
-            PNAME(port, INP) |= (1 << (pin));                                                                                              \
+            IO_INP_REG(port) |= (1 << (pin));                                                                                              \
         else                                                                                                                               \
-            PNAME(port, INP) &= ~(1 << (pin));                                                                                             \
+            IO_INP_REG(port) &= ~(1 << (pin));                                                                                             \
     }
 
 #define IO_PUD_PORT(port, dir)                                                                                                             \
