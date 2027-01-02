@@ -8,6 +8,7 @@
 
 static void zclCommissioning_ProcessCommissioningStatus(bdbCommissioningModeMsg_t *bdbCommissioningModeMsg);
 static void zclCommissioning_ResetBackoffRetry(void);
+static void zclCommissioning_SleepAfter(uint32 delay);
 static void zclCommissioning_BindNotification(bdbBindNotificationData_t *data);
 extern bool requestNewTrustCenterLinkKey;
 
@@ -15,6 +16,9 @@ byte rejoinsLeft = APP_COMMISSIONING_END_DEVICE_REJOIN_TRIES;
 uint32 rejoinDelay = APP_COMMISSIONING_END_DEVICE_REJOIN_START_DELAY;
 
 uint8 zclCommissioning_TaskId = 0;
+
+// the device started without a network, so the next connection is a new pairing
+static bool isPairing = FALSE;
 
 #ifndef APP_TX_POWER
     #define APP_TX_POWER TX_PWR_PLUS_4
@@ -46,6 +50,9 @@ void zclCommissioning_Init(uint8 task_id) {
     requestNewTrustCenterLinkKey = FALSE;
 #endif
     bdb_StartCommissioning(BDB_COMMISSIONING_MODE_NWK_STEERING | BDB_COMMISSIONING_MODE_FINDING_BINDING);
+    // bdb_StartCommissioning restores this attribute. Steering also reports
+    // success after a restart on a known network, so remember the difference.
+    isPairing = !bdbAttributes.bdbNodeIsOnANetwork;
 }
 
 static void zclCommissioning_ResetBackoffRetry(void) {
@@ -53,10 +60,18 @@ static void zclCommissioning_ResetBackoffRetry(void) {
     rejoinDelay = APP_COMMISSIONING_END_DEVICE_REJOIN_START_DELAY;
 }
 
+// Go back to the low-power poll rate after the delay, but never earlier than already scheduled
+static void zclCommissioning_SleepAfter(uint32 delay) {
+    if (osal_get_timeoutEx(zclCommissioning_TaskId, APP_COMMISSIONING_CLOCK_DOWN_POLING_RATE_EVT) < delay) {
+        osal_start_timerEx(zclCommissioning_TaskId, APP_COMMISSIONING_CLOCK_DOWN_POLING_RATE_EVT, delay);
+    }
+}
+
 static void zclCommissioning_OnConnect(void) {
     LREPMaster("zclCommissioning_OnConnect \r\n");
     zclCommissioning_ResetBackoffRetry();
-    osal_start_timerEx(zclCommissioning_TaskId, APP_COMMISSIONING_CLOCK_DOWN_POLING_RATE_EVT, 10 * 1000);
+    zclCommissioning_SleepAfter(isPairing ? APP_COMMISSIONING_PAIRING_FAST_POLL_TIME : APP_COMMISSIONING_CONNECT_FAST_POLL_TIME);
+    isPairing = FALSE;
 }
 
 static void zclCommissioning_ProcessCommissioningStatus(bdbCommissioningModeMsg_t *bdbCommissioningModeMsg) {
@@ -131,7 +146,10 @@ void zclCommissioning_Sleep(uint8 allow) {
     LREP("zclCommissioning_Sleep %d\r\n", allow);
 #if defined(POWER_SAVING)
     if (allow) {
-        NLME_SetPollRate(0);
+        // Still to be reachable, e.g. after pairing: the scheduled event comes back here
+        if (osal_get_timeoutEx(zclCommissioning_TaskId, APP_COMMISSIONING_CLOCK_DOWN_POLING_RATE_EVT) == 0) {
+            NLME_SetPollRate(0);
+        }
     } else {
         NLME_SetPollRate(POLL_RATE);
     }
@@ -209,7 +227,6 @@ void zclCommissioning_HandleKeys(uint8 portAndAction, uint8 keyCode) {
     // then drop back to the low-power rate. Without the clock-down the fast rate
     // would stay set until the next rejoin and the device would never sleep.
     NLME_SetPollRate(1);
-    osal_start_timerEx(zclCommissioning_TaskId, APP_COMMISSIONING_CLOCK_DOWN_POLING_RATE_EVT,
-                       APP_COMMISSIONING_KEY_FAST_POLL_TIME);
+    zclCommissioning_SleepAfter(APP_COMMISSIONING_KEY_FAST_POLL_TIME);
 #endif
 }

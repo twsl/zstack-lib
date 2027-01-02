@@ -31,6 +31,13 @@
 #define APP_COMMISSIONING_END_DEVICE_REJOIN_BACKOFF_NUM 6
 #define APP_COMMISSIONING_END_DEVICE_REJOIN_BACKOFF_DEN 5
 #define APP_COMMISSIONING_END_DEVICE_REJOIN_TRIES 20
+// How long the device polls fast, so that it can be reached, before it sleeps
+#ifndef APP_COMMISSIONING_PAIRING_FAST_POLL_TIME
+#define APP_COMMISSIONING_PAIRING_FAST_POLL_TIME ((uint32)60000) // 60 seconds, after joining a new network
+#endif
+#ifndef APP_COMMISSIONING_CONNECT_FAST_POLL_TIME
+#define APP_COMMISSIONING_CONNECT_FAST_POLL_TIME ((uint32)10000) // 10 seconds, after a restart or rejoin
+#endif
 #ifndef APP_COMMISSIONING_KEY_FAST_POLL_TIME
 #define APP_COMMISSIONING_KEY_FAST_POLL_TIME ((uint32)10000) // 10 seconds
 #endif
